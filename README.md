@@ -2,7 +2,7 @@
 
 一个用于调试和比较大模型接口的中文 Web 控制台。你可以发送普通或流式消息，批量检查模型对协议的支持情况，再从同一份报告里比较首字时间、耗时、Token 用量和失败原因。
 
-[快速开始](#快速开始) · [示例报告](reports/inspection-7.json) · [参与开发](CONTRIBUTING.md) · [安全说明](SECURITY.md) · [MIT 许可证](LICENSE)
+[快速开始](#快速开始) · [系统截图](#系统截图) · [示例报告](reports/inspection-7.json) · [参与开发](CONTRIBUTING.md) · [安全说明](SECURITY.md) · [MIT 许可证](LICENSE)
 
 ## 快速开始
 
@@ -36,6 +36,35 @@ bash scripts/setup.sh
 | 资源管理 | Provider 和模型目录、角色授权、账户限额、调用记录和操作审计 |
 
 首次安装不会导入历史账号、调用记录或任务。报告评估接口行为，不评判回答质量。
+
+## 系统截图
+
+### 模型对比
+
+在同一份报告里比较首字时间、响应耗时和 Token 用量。下图来自一次小样本巡检，结果仅代表当次请求。
+
+![千问与 Kimi 三款模型的协议通过率、响应速度和 Token 用量](assets/screenshots/comparison.png)
+
+<details>
+<summary>系统概览 · 查看近七天的调用趋势和最近的检测任务</summary>
+
+![系统概览中的可用模型、调用趋势和最近任务](assets/screenshots/dashboard.png)
+
+</details>
+
+<details>
+<summary>模型对话 · 调整参数并查看单次请求的耗时和用量</summary>
+
+![使用本地 mock-gpt 调试普通对话并查看响应指标](assets/screenshots/chat.png)
+
+</details>
+
+<details>
+<summary>兼容性矩阵 · 逐项对照不同模型的协议检测结果</summary>
+
+![三款模型在普通对话、流式文本、结束标记等九项检查中的结果](assets/screenshots/matrix.png)
+
+</details>
 
 ## 部署结构
 
