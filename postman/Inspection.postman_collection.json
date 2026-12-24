@@ -1,0 +1,802 @@
+{
+  "info": {
+    "name": "Inspector · 兼容性检测",
+    "description": "仅限本机 Local Mock。Runner 按序运行，提供本地 adminPassword。取消和故障测试使用独立隔离集合。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 管理员登录",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/auth/login",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"{{adminPassword}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(!pm.variables.get('adminPassword'))throw Error('请设置本地 adminPassword');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "if(!result || result.user.role!=='admin'){pm.execution.setNextRequest(null);throw Error('需要本机管理员');}",
+              "pm.variables.set('inspectorToken',result.access_token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02a 确认本地目标",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/admin/providers?q=Local%20Mock&page_size=100",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "const mock=result.items.find(p=>p.name==='Local Mock'&&p.is_mock&&p.enabled&&p.base_url==='http://mock:9090');",
+              "if(!mock){pm.execution.setNextRequest(null);throw Error('缺少已授权的 Local Mock');}",
+              "pm.variables.set('localPID',mock.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02b 定位三个本地模型",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/admin/models?provider_id={{localPID}}&page_size=100",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "[\"mock-gpt\",\"mock-deepseek\",\"mock-qwen\"].forEach((name,i)=>{const row=result.items.find(m=>m.code===name&&m.enabled&&m.support_stream&&m.provider_id===Number(pm.variables.get('localPID')));if(!row){pm.execution.setNextRequest(null);throw Error('缺少本地模型');}pm.variables.set('mid'+i,row.id);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02c 获取可用模型",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/models",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "pm.test('三个 ID 在可用模型中',()=>[0,1,2].forEach(i=>pm.expect(result.some(m=>m.id===Number(pm.variables.get('mid'+i)))).to.be.true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 内置用例",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/inspection-cases"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));",
+              "pm.test('完整目录',()=>pm.expect(result.length).to.be.at.least(13));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 流式分类",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/inspection-cases?category=stream&enabled=true"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));",
+              "pm.test('流式用例',()=>pm.expect(result.length).to.eql(4));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 单模型任务",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Local Mock 单模型检测\",\n  \"model_ids\": [\n    {{mid0}}\n  ],\n  \"case_codes\": [\n    \"models_list\",\n    \"chat_basic\"\n  ],\n  \"concurrency\": 3,\n  \"timeout_ms\": 30000,\n  \"allow_external\": false\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 202',()=>pm.response.to.have.status(202));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));",
+              "pm.variables.set('singleID',result.task_id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06a 预估请求数",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks/preview",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Local Mock 三模型检测\",\n  \"model_ids\": [\n    {{mid0}},\n    {{mid1}},\n    {{mid2}}\n  ],\n  \"case_codes\": [\n    \"model_available\",\n    \"chat_basic\",\n    \"chat_multi_turn\",\n    \"stream_basic\",\n    \"stream_delta\",\n    \"stream_done\",\n    \"usage_basic\",\n    \"usage_stream\",\n    \"ttft\",\n    \"latency\"\n  ],\n  \"concurrency\": 3,\n  \"timeout_ms\": 30000,\n  \"allow_external\": false\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));",
+              "pm.test('30 项复用 9 次调用',()=>{pm.expect(result.total_count).to.eql(30);pm.expect(result.estimated_requests).to.eql(9)});",
+              "pm.variables.set('idem',pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06b 三模型任务",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{idem}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Local Mock 三模型检测\",\n  \"model_ids\": [\n    {{mid0}},\n    {{mid1}},\n    {{mid2}}\n  ],\n  \"case_codes\": [\n    \"model_available\",\n    \"chat_basic\",\n    \"chat_multi_turn\",\n    \"stream_basic\",\n    \"stream_delta\",\n    \"stream_done\",\n    \"usage_basic\",\n    \"usage_stream\",\n    \"ttft\",\n    \"latency\"\n  ],\n  \"concurrency\": 3,\n  \"timeout_ms\": 30000,\n  \"allow_external\": false\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 202',()=>pm.response.to.have.status(202));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));",
+              "pm.variables.set('taskID',result.task_id);pm.variables.set('start',Date.now());pm.variables.set('poll',0);",
+              "pm.test('任务规模',()=>pm.expect(result.total_count).to.eql(30));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 个人列表",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks?page_size=10"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 任务详情",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks/{{taskID}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 进度",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks/{{taskID}}/progress"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));",
+              "pm.test('进度范围',()=>pm.expect(result.progress).to.be.within(0,100));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 等待完成",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks/{{taskID}}/progress"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));",
+              "if(['queued','running','cancelling'].includes(result.status)){const n=Number(pm.variables.get('poll'))+1;pm.variables.set('poll',n);if(n>35||Date.now()-Number(pm.variables.get('start'))>20000){pm.execution.setNextRequest(null);throw Error('轮询超时');}setTimeout(()=>{},250);pm.execution.setNextRequest('10 等待完成');}else{pm.test('验证终态',()=>{pm.expect(result.status).to.eql('completed');pm.expect(result.progress).to.eql(100);});}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 检测结果",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks/{{taskID}}/results?page_size=100"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));",
+              "pm.test('通过 30 条断言',()=>{pm.expect(result.total).to.eql(30);pm.expect(result.items.every(r=>r.status==='passed')).to.be.true});pm.variables.set('resultID',result.items[0].id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 结果详情",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks/{{taskID}}/results/{{resultID}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13 检测报告",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks/{{taskID}}/report"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));",
+              "pm.test('请求去重和评分',()=>{pm.expect(result.compatibility_score).to.eql(100);pm.expect(result.actual_request_count).to.eql(9);pm.expect(result.total_tokens).to.eql(63);pm.expect(result.total_models).to.eql(3);pm.expect(result.coverage_rate).to.eql(100);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14 对比",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks/{{taskID}}/comparison"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));",
+              "pm.test('三个模型',()=>pm.expect(result.models.length).to.eql(3));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "15 JSON",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks/{{taskID}}/export?format=json"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "pm.test('报告内容',()=>pm.expect(pm.response.json().results.length).to.eql(30));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "16 CSV",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks/{{taskID}}/export?format=csv"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "pm.test('CSV 格式',()=>{pm.expect(pm.response.headers.get('Content-Type')).to.include('text/csv');pm.expect(pm.response.text().trim().split(/\\r?\\n/).length).to.eql(31);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "20 幂等重放",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{idem}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Local Mock 三模型检测\",\n  \"model_ids\": [\n    {{mid0}},\n    {{mid1}},\n    {{mid2}}\n  ],\n  \"case_codes\": [\n    \"model_available\",\n    \"chat_basic\",\n    \"chat_multi_turn\",\n    \"stream_basic\",\n    \"stream_delta\",\n    \"stream_done\",\n    \"usage_basic\",\n    \"usage_stream\",\n    \"ttft\",\n    \"latency\"\n  ],\n  \"concurrency\": 3,\n  \"timeout_ms\": 30000,\n  \"allow_external\": false\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 202',()=>pm.response.to.have.status(202));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));",
+              "pm.test('原任务 ID',()=>pm.expect(result.task_id).to.eql(Number(pm.variables.get('taskID'))));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "21 非法模型",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Local Mock 三模型检测\",\n  \"model_ids\": [\n    0\n  ],\n  \"case_codes\": [\n    \"model_available\",\n    \"chat_basic\",\n    \"chat_multi_turn\",\n    \"stream_basic\",\n    \"stream_delta\",\n    \"stream_done\",\n    \"usage_basic\",\n    \"usage_stream\",\n    \"ttft\",\n    \"latency\"\n  ],\n  \"concurrency\": 3,\n  \"timeout_ms\": 30000,\n  \"allow_external\": false\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400',()=>pm.response.to.have.status(400));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(10000));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "22 非法用例",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Local Mock 三模型检测\",\n  \"model_ids\": [\n    {{mid0}},\n    {{mid1}},\n    {{mid2}}\n  ],\n  \"case_codes\": [\n    \"unknown\"\n  ],\n  \"concurrency\": 3,\n  \"timeout_ms\": 30000,\n  \"allow_external\": false\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400',()=>pm.response.to.have.status(400));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(10000));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "23 非法并发",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Local Mock 三模型检测\",\n  \"model_ids\": [\n    {{mid0}},\n    {{mid1}},\n    {{mid2}}\n  ],\n  \"case_codes\": [\n    \"model_available\",\n    \"chat_basic\",\n    \"chat_multi_turn\",\n    \"stream_basic\",\n    \"stream_delta\",\n    \"stream_done\",\n    \"usage_basic\",\n    \"usage_stream\",\n    \"ttft\",\n    \"latency\"\n  ],\n  \"concurrency\": 999,\n  \"timeout_ms\": 30000,\n  \"allow_external\": false\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400',()=>pm.response.to.have.status(400));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(10000));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "24 匿名调用",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "http://127.0.0.1:8080/api/v1/tasks"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 401',()=>pm.response.to.have.status(401));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(10001));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "25 管理员列表",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/admin/tasks"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "26 管理员报告",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/admin/tasks/{{taskID}}/report"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "27 单模型报告",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks/{{singleID}}/report"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));",
+              "pm.test('单模型通过',()=>pm.expect(result.passed_count).to.eql(2));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

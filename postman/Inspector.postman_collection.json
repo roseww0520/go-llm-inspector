@@ -1,0 +1,423 @@
+{
+  "info": {
+    "name": "go-llm-inspector · 本地管理接口",
+    "description": "用 Collection Runner 按顺序运行。仅限 127.0.0.1:8080。需要本地变量 adminPassword，令牌仅在本轮运行有效。首次创建 Local Mock，后续复用并同步。最后退出 admin 全部会话。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 就绪检查",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/ready",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "const payload = json.data;",
+              "pm.test('MySQL 和 Redis 就绪',function(){pm.expect(json.status).to.eql('ok');});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 未登录访问管理接口",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/admin/providers",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 401', function () { pm.response.to.have.status(401); });",
+              "const json = pm.response.json();",
+              "const payload = json.data;",
+              "pm.test('响应结构', function () { pm.expect(json.code).to.eql(10001); pm.expect(json.request_id).to.be.a('string'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 管理员登录",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/auth/login",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"{{adminPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(!pm.variables.get(\"adminPassword\")) throw Error(\"请先提供本地 adminPassword\");"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "const payload = json.data;",
+              "pm.test('响应结构', function () { pm.expect(json.code).to.eql(0); pm.expect(json.request_id).to.be.a('string'); });",
+              "pm.test('登录身份为管理员',function(){pm.expect(payload.user.role).to.eql(\"admin\");pm.expect(!!payload.access_token).to.be.true;});",
+              "if (payload && payload.access_token) pm.variables.set('inspectorToken', payload.access_token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 当前身份",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/auth/me",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "const payload = json.data;",
+              "pm.test('响应结构', function () { pm.expect(json.code).to.eql(0); pm.expect(json.request_id).to.be.a('string'); });",
+              "pm.test('admin 已启用',function(){pm.expect(payload.username).to.eql(\"admin\");pm.expect(payload.status).to.eql(\"enabled\");});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 查询用户",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/admin/users?page=1&page_size=20",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "const payload = json.data;",
+              "pm.test('响应结构', function () { pm.expect(json.code).to.eql(0); pm.expect(json.request_id).to.be.a('string'); });",
+              "pm.test('不返回密码哈希',function(){pm.expect(payload.items.every(u=>!(\"password_hash\" in u))).to.be.true;});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 查找 Local Mock",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/admin/providers?q=Local%20Mock&page_size=100",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "const payload = json.data;",
+              "pm.test('响应结构', function () { pm.expect(json.code).to.eql(0); pm.expect(json.request_id).to.be.a('string'); });",
+              "const row=payload.items.find(p=>p.name===\"Local Mock\");",
+              "if(row){if(!row.is_mock||!row.enabled||row.base_url!==\"http://mock:9090\"){pm.execution.setNextRequest(null);throw Error(\"同名服务不是正常的本地 Mock\");}pm.variables.set(\"providerID\",row.id);pm.execution.setNextRequest(\"08 服务详情\");}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 首次创建 Local Mock",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/admin/providers",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Local Mock\",\n  \"protocol\": \"openai_compatible\",\n  \"base_url\": \"http://mock:9090\",\n  \"enabled\": true,\n  \"timeout_ms\": 30000,\n  \"priority\": 100,\n  \"description\": \"本地模拟大模型服务\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "const payload = json.data;",
+              "pm.test('响应结构', function () { pm.expect(json.code).to.eql(0); pm.expect(json.request_id).to.be.a('string'); });",
+              "pm.test('创建本地服务',function(){pm.expect(payload.is_mock).to.eql(true);});",
+              "if(payload)pm.variables.set('providerID',payload.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 服务详情",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/admin/providers/{{providerID}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "const payload = json.data;",
+              "pm.test('响应结构', function () { pm.expect(json.code).to.eql(0); pm.expect(json.request_id).to.be.a('string'); });",
+              "pm.test('核对授权目标',function(){pm.expect(payload.base_url).to.eql(\"http://mock:9090\");pm.expect(payload.enabled).to.be.true;pm.expect(payload).not.to.have.property(\"secret_ref\");});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 同步三个模型",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/admin/providers/{{providerID}}/sync-models",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "const payload = json.data;",
+              "pm.test('响应结构', function () { pm.expect(json.code).to.eql(0); pm.expect(json.request_id).to.be.a('string'); });",
+              "pm.test('共处理 3 个模型',function(){pm.expect(payload.added+payload.skipped).to.eql(3);pm.expect(payload.failed).to.eql(0);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 重复同步",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/admin/providers/{{providerID}}/sync-models",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "const payload = json.data;",
+              "pm.test('响应结构', function () { pm.expect(json.code).to.eql(0); pm.expect(json.request_id).to.be.a('string'); });",
+              "pm.test('不重复创建',function(){pm.expect(payload).to.eql({added:0,skipped:3,failed:0});});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 管理端模型列表",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/admin/models?provider_id={{providerID}}&page_size=100",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "const payload = json.data;",
+              "pm.test('响应结构', function () { pm.expect(json.code).to.eql(0); pm.expect(json.request_id).to.be.a('string'); });",
+              "pm.test('三个模型均启用并支持流式',function(){pm.expect(payload.items.filter(m=>m.enabled&&m.support_stream).map(m=>m.code)).to.include.members([\"mock-gpt\",\"mock-deepseek\",\"mock-qwen\"]);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 可用模型",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/models",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "const payload = json.data;",
+              "pm.test('响应结构', function () { pm.expect(json.code).to.eql(0); pm.expect(json.request_id).to.be.a('string'); });",
+              "pm.test('模型可见且隐藏服务地址',function(){pm.expect(payload.map(m=>m.code)).to.include.members([\"mock-gpt\",\"mock-deepseek\",\"mock-qwen\"]);pm.expect(payload.every(m=>!(\"base_url\" in m))).to.be.true;});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13 退出所有管理员会话",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/auth/logout",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "const payload = json.data;",
+              "pm.test('响应结构', function () { pm.expect(json.code).to.eql(0); pm.expect(json.request_id).to.be.a('string'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14 验证旧令牌失效",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/auth/me",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 401', function () { pm.response.to.have.status(401); });",
+              "const json = pm.response.json();",
+              "const payload = json.data;",
+              "pm.test('响应结构', function () { pm.expect(json.code).to.eql(10001); pm.expect(json.request_id).to.be.a('string'); });",
+              "pm.variables.unset(\"inspectorToken\");"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
+

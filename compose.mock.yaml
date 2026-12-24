@@ -1,0 +1,17 @@
+services:
+  mock:
+    build:
+      context: .
+      target: mock
+    ports:
+      - "127.0.0.1:${MOCK_PORT:-9090}:9090"
+    environment:
+      MOCK_FIRST_DELAY: ${MOCK_FIRST_DELAY:-100ms}
+      MOCK_INTERVAL: ${MOCK_INTERVAL:-50ms}
+      MOCK_SLOW_DELAY: ${MOCK_SLOW_DELAY:-2s}
+      MOCK_TIMEOUT_DELAY: ${MOCK_TIMEOUT_DELAY:-150s}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5

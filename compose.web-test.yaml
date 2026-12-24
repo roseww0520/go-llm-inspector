@@ -1,0 +1,11 @@
+# 仅与 compose.test.yaml 叠加，使用已构建的本地镜像。
+services:
+  api:
+    image: ${TEST_IMAGE_PREFIX:-go-llm-inspector}-api
+    environment:
+      JWT_TTL: 20s
+  mock:
+    image: ${TEST_IMAGE_PREFIX:-go-llm-inspector}-mock
+  web:
+    image: ${TEST_IMAGE_PREFIX:-go-llm-inspector}-web
+    ports: ["127.0.0.1:48088:80"]

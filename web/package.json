@@ -1,0 +1,41 @@
+{
+  "name": "inspector-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "vue-tsc --noEmit",
+    "lint": "eslint src tests e2e isolated",
+    "build": "vite build",
+    "test:unit": "vitest run tests",
+    "test:coverage": "vitest run tests --coverage --coverage.include=src/**",
+    "e2e": "playwright test e2e"
+  },
+  "dependencies": {
+    "vue": "^3.5.17",
+    "vue-router": "^4.5.1",
+    "pinia": "^3.0.3",
+    "element-plus": "^2.10.2",
+    "axios": "^1.12.2",
+    "echarts": "^6.0.0",
+    "lucide-vue-next": "^0.525.0",
+    "markdown-it": "^14.1.0"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14",
+    "@types/node": "^24",
+    "@vitejs/plugin-vue": "^6",
+    "vite": "^7",
+    "typescript": "~5.9.3",
+    "vue-tsc": "^3",
+    "vitest": "^4",
+    "@vitest/coverage-v8": "^4",
+    "@playwright/test": "^1.55",
+    "@vue/test-utils": "^2",
+    "jsdom": "^27",
+    "eslint": "^9",
+    "eslint-plugin-vue": "^10",
+    "typescript-eslint": "^8",
+    "prettier": "^3"
+  }
+}

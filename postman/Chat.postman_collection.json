@@ -1,0 +1,581 @@
+{
+  "info": {
+    "name": "go-llm-inspector · 第四阶段本地聊天",
+    "description": "限本地默认 Mock 和 8080。请使用 Runner，提供本地 adminPassword。令牌仅在运行期传递。每轮产生六条真实开发记录。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 管理员登录",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/auth/login",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"{{adminPassword}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(!pm.variables.get('adminPassword'))throw Error('请设置本地 adminPassword');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "if(!result || result.user.role!=='admin'){pm.execution.setNextRequest(null);throw Error('需要本机管理员');}",
+              "pm.variables.set('inspectorToken',result.access_token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02a 确认本地目标",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/admin/providers?q=Local%20Mock&page_size=100",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "const mock=result.items.find(p=>p.name==='Local Mock'&&p.is_mock&&p.enabled&&p.base_url==='http://mock:9090');",
+              "if(!mock){pm.execution.setNextRequest(null);throw Error('缺少已授权的 Local Mock');}",
+              "pm.variables.set('localPID',mock.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02b 定位三个本地模型",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/admin/models?provider_id={{localPID}}&page_size=100",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "[\"mock-gpt\",\"mock-deepseek\",\"mock-qwen\"].forEach((name,i)=>{const row=result.items.find(m=>m.code===name&&m.enabled&&m.support_stream&&m.provider_id===Number(pm.variables.get('localPID')));if(!row){pm.execution.setNextRequest(null);throw Error('缺少本地模型');}pm.variables.set('mid'+i,row.id);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02c 获取可用模型",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/models",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "pm.test('三个 ID 在可用模型中',()=>[0,1,2].forEach(i=>pm.expect(result.some(m=>m.id===Number(pm.variables.get('mid'+i)))).to.be.true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 mock-gpt 普通聊天",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/chat",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"model_id\": {{mid0}},\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"inspector-local-test\"\n    }\n  ]\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "pm.test('非流式指标与 Token',()=>{pm.expect(result.metrics.ttft_ms).to.eql(null);pm.expect(result.metrics.duration_ms).to.be.at.least(0);pm.expect(result.usage.total_tokens).to.eql(7);pm.expect(result.finish_reason).to.eql('stop');});",
+              "pm.test('模型路由',()=>pm.expect(result.model).to.eql('mock-gpt'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 mock-deepseek 普通聊天",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/chat",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"model_id\": {{mid1}},\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"inspector-local-test\"\n    }\n  ]\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "pm.test('非流式指标与 Token',()=>{pm.expect(result.metrics.ttft_ms).to.eql(null);pm.expect(result.metrics.duration_ms).to.be.at.least(0);pm.expect(result.usage.total_tokens).to.eql(7);pm.expect(result.finish_reason).to.eql('stop');});",
+              "pm.test('模型路由',()=>pm.expect(result.model).to.eql('mock-deepseek'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 mock-qwen 普通聊天",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/chat",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"model_id\": {{mid2}},\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"inspector-local-test\"\n    }\n  ]\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "pm.test('非流式指标与 Token',()=>{pm.expect(result.metrics.ttft_ms).to.eql(null);pm.expect(result.metrics.duration_ms).to.be.at.least(0);pm.expect(result.usage.total_tokens).to.eql(7);pm.expect(result.finish_reason).to.eql('stop');});",
+              "pm.test('模型路由',()=>pm.expect(result.model).to.eql('mock-qwen'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 多轮对话",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/chat",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"model_id\": {{mid0}},\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"one\"\n    },\n    {\n      \"role\": \"assistant\",\n      \"content\": \"two\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"three\"\n    }\n  ],\n  \"temperature\": 0\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "pm.test('非流式指标与 Token',()=>{pm.expect(result.metrics.ttft_ms).to.eql(null);pm.expect(result.metrics.duration_ms).to.be.at.least(0);pm.expect(result.usage.total_tokens).to.eql(7);pm.expect(result.finish_reason).to.eql('stop');});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 SSE 对话",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/chat",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"model_id\": {{mid0}},\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"inspector-local-test\"\n    }\n  ],\n  \"stream\": true\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const frames=pm.response.text().trim().split(/\\r?\\n\\r?\\n/);",
+              "const read=name=>JSON.parse(frames.find(f=>f.startsWith('event: '+name+'\\n')).split('\\ndata: ')[1]);",
+              "const metrics=read('metrics');",
+              "pm.test('SSE 结束和用量',()=>{pm.expect(frames.pop()).to.eql('data: [DONE]');pm.expect(read('finish').finish_reason).to.eql('stop');pm.expect(read('usage').total_tokens).to.eql(7);pm.expect(read('message').content.length).to.be.above(0);pm.expect(metrics.ttft_ms).to.be.within(0,metrics.duration_ms);});",
+              "pm.variables.set('requestID',pm.response.headers.get('X-Request-ID'));pm.variables.set('duration',metrics.duration_ms);pm.variables.set('ttft',metrics.ttft_ms);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 我的调用记录",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/call-logs?request_id={{requestID}}&stream=true&status=success",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "pm.test('唯一调用',()=>pm.expect(result.total).to.eql(1));pm.variables.set('callID',result.items[0].id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 调用详情",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/call-logs/{{callID}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "pm.test('记录与流式指标一致',()=>{pm.expect(result.request_id).to.eql(pm.variables.get('requestID'));pm.expect(result.ttft_ms).to.eql(Number(pm.variables.get('ttft')));pm.expect(result.duration_ms).to.eql(Number(pm.variables.get('duration')));pm.expect(result.total_tokens).to.eql(7);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10a 管理员查询记录",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/admin/call-logs?page_size=10",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "pm.test('管理员列表',()=>pm.expect(result.total).to.be.at.least(5));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10b 管理员详情",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/admin/call-logs/{{callID}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "pm.test('记录与流式指标一致',()=>{pm.expect(result.request_id).to.eql(pm.variables.get('requestID'));pm.expect(result.ttft_ms).to.eql(Number(pm.variables.get('ttft')));pm.expect(result.duration_ms).to.eql(Number(pm.variables.get('duration')));pm.expect(result.total_tokens).to.eql(7);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 模型不存在",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/chat",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"model_id\": 9007199254740991,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"inspector-local-test\"\n    }\n  ]\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 404',()=>pm.response.to.have.status(404));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 10004 与请求 ID',()=>{pm.expect(envelope.code).to.eql(10004);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 未登录",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/chat",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"model_id\": {{mid0}},\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"inspector-local-test\"\n    }\n  ]\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 401',()=>pm.response.to.have.status(401));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 10001 与请求 ID',()=>{pm.expect(envelope.code).to.eql(10001);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13 非法参数",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/chat",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"model_id\": {{mid0}},\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"inspector-local-test\"\n    }\n  ],\n  \"max_tokens\": 0\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400',()=>pm.response.to.have.status(400));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 10000 与请求 ID',()=>{pm.expect(envelope.code).to.eql(10000);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14a 本地超时",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/chat",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"model_id\": {{mid0}},\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"inspector-local-test\"\n    }\n  ],\n  \"timeout_ms\": 1\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 504',()=>pm.response.to.have.status(504));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 20004 与请求 ID',()=>{pm.expect(envelope.code).to.eql(20004);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "pm.variables.set('failedID',envelope.request_id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14b 超时落库",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/call-logs?request_id={{failedID}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "pm.test('超时和未知用量',()=>{pm.expect(result.total).to.eql(1);const row=result.items[0];pm.expect(row.status).to.eql('timeout');pm.expect(row.total_tokens).to.eql(null);pm.expect(row.http_status).to.eql(504);});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

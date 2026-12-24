@@ -1,0 +1,75 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  INSPECTOR_ALLOW_EXTERNAL: "false"
+  BAILIAN_API_KEY: ""
+  PROVIDER_TARGETS: ""
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: pwsh -NoProfile -File scripts/check-release.ps1 -Staged
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@11.25.0
+      - working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm lint
+          pnpm test:unit
+          pnpm build
+
+  deployment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      COMPOSE_PROJECT_NAME: go-llm-inspector
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Clean install, rerun and Mock checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          printf '%s\n' "$password" | bash scripts/setup.sh --password-stdin
+          before=$(sha256sum .env)
+          openssl rand -hex 24 | pwsh -NoProfile -File scripts/setup.ps1 -PasswordStdin
+          test "$before" = "$(sha256sum .env)"
+          printf '%s\n' "$password" | pwsh -NoProfile -File scripts/smoke-mock.ps1
+      - run: pwsh -NoProfile -File scripts/verify-phase6-isolated.ps1 -GoCoverageOnly
+      - working-directory: web
+        run: |
+          npm install -g pnpm@11.25.0
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+      - run: pwsh -NoProfile -File scripts/verify-phase6-isolated.ps1
+      - if: always()
+        run: if test -f .env; then docker compose down; fi

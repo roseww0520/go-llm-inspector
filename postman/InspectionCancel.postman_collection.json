@@ -1,0 +1,234 @@
+{
+  "info": {
+    "name": "Inspector · 仅隔离环境取消",
+    "description": "只在 verify-phase5.ps1 临时容器中运行。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 管理员登录",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8080/api/v1/auth/login",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"{{adminPassword}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(!pm.variables.get('adminPassword'))throw Error('请设置本地 adminPassword');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "if(!result || result.user.role!=='admin'){pm.execution.setNextRequest(null);throw Error('需要本机管理员');}",
+              "pm.variables.set('inspectorToken',result.access_token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02a 确认本地目标",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/admin/providers?q=Local%20Mock&page_size=100",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "const mock=result.items.find(p=>p.name==='Local Mock'&&p.is_mock&&p.enabled&&p.base_url==='http://mock:9090');",
+              "if(!mock){pm.execution.setNextRequest(null);throw Error('缺少已授权的 Local Mock');}",
+              "pm.variables.set('localPID',mock.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02b 定位三个本地模型",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/admin/models?provider_id={{localPID}}&page_size=100",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "[\"mock-gpt\",\"mock-deepseek\",\"mock-qwen\"].forEach((name,i)=>{const row=result.items.find(m=>m.code===name&&m.enabled&&m.support_stream&&m.provider_id===Number(pm.variables.get('localPID')));if(!row){pm.execution.setNextRequest(null);throw Error('缺少本地模型');}pm.variables.set('mid'+i,row.id);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02c 获取可用模型",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8080/api/v1/models",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码 0 与请求 ID',()=>{pm.expect(envelope.code).to.eql(0);pm.expect(envelope.request_id).to.eql(pm.response.headers.get('X-Request-ID'));});",
+              "pm.test('三个 ID 在可用模型中',()=>[0,1,2].forEach(i=>pm.expect(result.some(m=>m.id===Number(pm.variables.get('mid'+i)))).to.be.true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "17 取消测试任务",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Local Mock 三模型检测\",\n  \"model_ids\": [\n    {{mid0}},\n    {{mid1}},\n    {{mid2}}\n  ],\n  \"case_codes\": [\n    \"model_available\",\n    \"chat_basic\",\n    \"chat_multi_turn\",\n    \"stream_basic\",\n    \"stream_delta\",\n    \"stream_done\",\n    \"usage_basic\",\n    \"usage_stream\",\n    \"ttft\",\n    \"latency\"\n  ],\n  \"concurrency\": 1,\n  \"timeout_ms\": 30000,\n  \"allow_external\": false\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(pm.environment.get('isolated')!=='yes'){pm.execution.setNextRequest(null);pm.execution.skipRequest();}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 202',()=>pm.response.to.have.status(202));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));",
+              "pm.variables.set('taskID',result.task_id);pm.variables.set('start',Date.now());pm.variables.set('poll',0);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "18 取消",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks/{{taskID}}/cancel"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "19 等待取消",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{inspectorToken}}"
+          }
+        ],
+        "url": "http://127.0.0.1:8080/api/v1/tasks/{{taskID}}/progress"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const envelope=pm.response.json(), result=envelope.data;",
+              "pm.test('业务码',()=>pm.expect(envelope.code).to.eql(0));",
+              "if(['queued','running','cancelling'].includes(result.status)){const n=Number(pm.variables.get('poll'))+1;pm.variables.set('poll',n);if(n>35||Date.now()-Number(pm.variables.get('start'))>20000){pm.execution.setNextRequest(null);throw Error('轮询超时');}setTimeout(()=>{},250);pm.execution.setNextRequest('19 等待取消');}else{pm.test('验证终态',()=>{pm.expect(result.status).to.eql('cancelled');pm.expect(result.progress).to.eql(100);});}"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

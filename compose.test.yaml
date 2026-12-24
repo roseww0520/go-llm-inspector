@@ -1,0 +1,52 @@
+services:
+  api:
+    build: .
+    ports: ["127.0.0.1:48080:8080"]
+    environment:
+      HTTP_HOST: 0.0.0.0
+      JWT_SECRET: ${TEST_JWT:-}
+      DB_NAME: inspector_test
+      DB_HOST: mysql
+      DB_USER: tester
+      DB_PASSWORD: ${TEST_PASSWORD:?}
+      REDIS_ADDR: redis:6379
+      REDIS_DB: 1
+      MOCK_ORIGIN: http://mock:9090
+      INSPECTOR_ALLOW_EXTERNAL: "false"
+      INSPECTOR_WORKERS: 4
+      LIMIT_USER: ${TEST_USER_LIMIT:-6}
+      LIMIT_WINDOW: 10s
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:8080/ready"]
+      interval: 3s
+      retries: 10
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: inspector_test
+      MYSQL_USER: tester
+      MYSQL_PASSWORD: ${TEST_PASSWORD:?}
+      MYSQL_ROOT_PASSWORD: ${TEST_ROOT:?}
+    tmpfs:
+      - /var/lib/mysql
+    ports: ["127.0.0.1:40306:3306"]
+    healthcheck:
+      test: ["CMD", "mysqladmin","ping","-h","127.0.0.1","--silent"]
+      interval: 3s
+      retries: 40
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:40379:6379"]
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 2s
+  mock:
+    build:
+      context: .
+      target: mock
+    environment:
+      MOCK_FIRST_DELAY: ${TEST_MOCK_DELAY:-100ms}
+    ports: ["127.0.0.1:49090:9090"]
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:9090/health"]
+      interval: 3s

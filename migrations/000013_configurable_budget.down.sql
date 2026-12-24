@@ -1,0 +1,3 @@
+ALTER TABLE quotas
+ DROP CHECK chk_budget_v13,
+ ADD CONSTRAINT chk_budget CHECK (micros BETWEEN 0 AND 5000000 AND tokens BETWEEN 0 AND 1000000);
